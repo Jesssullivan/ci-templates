@@ -1294,13 +1294,13 @@ def check_rust_bazel_application_contract() -> int:
 
 
 def check_vendored_schema_provenance() -> int:
-    """Assert every vendored schema and recorded fixture matches its digest.
+    """Assert every vendored schema and GF fixture matches its digest.
 
     This gate is deliberately HERMETIC: it compares the vendored bytes to the
     digests recorded in VENDORED.json, and does NOT reach out to site.scaffold.
-    It covers every `schemas/*.schema.json`; upstream freshness remains a
-    separate non-blocking question, and a `drifted` entry is reported rather
-    than failed because reconciling it changes the consumer contract.
+    It covers every `schemas/*.schema.json` and both fixtures copied from
+    site.scaffold. A `drifted` entry is reported rather than failed because
+    reconciling it changes the consumer contract.
 
     STATE VOCABULARY, and why each arm is asserted rather than recorded:
 
@@ -1365,18 +1365,19 @@ def check_vendored_schema_provenance() -> int:
         well_formed.append(entry)
 
     recorded = {entry["vendored"] for entry in well_formed}
-    on_disk = {
+    # The manifest selftest reads these two scaffold fixtures even if their
+    # provenance entries disappear. The earlier v2 fixture is local.
+    required_files = {
         f"schemas/{path.name}"
         for path in sorted((ROOT / "schemas").glob("*.schema.json"))
+    } | {
+        "tests/fixtures/repo-manifest-v2-gf.json",
+        "tests/fixtures/repo-manifest-schema-references.json",
     }
-    for missing in sorted(on_disk - recorded):
-        # A new vendored schema that nobody recorded is the exact hole this
-        # gate exists to close, so it must not be silently out of scope.
+    for missing in sorted(required_files - recorded):
         print(
-            f"::error file={missing}::schema in schemas/ is not recorded in "
-            "schemas/VENDORED.json, so nothing pins it to a source revision. Add an "
-            "entry with its source path, sha256 and state (use state=unsourced if "
-            "its $id names a path that does not exist upstream).",
+            f"::error file={missing}::vendored file is not recorded in "
+            "schemas/VENDORED.json. Add an entry with its source path, sha256 and state.",
             file=sys.stderr,
         )
         failures += 1

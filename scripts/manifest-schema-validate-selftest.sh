@@ -205,6 +205,23 @@ partial="${work}/schemas-without-v2"
 mkdir -p "${partial}"
 cp "${schemas}/tinyland-repo-manifest.schema.json" "${partial}/"
 
+# Keep both fixtures present and remove only one record at a time. The
+# provenance check must name the unpinned fixture in its refusal.
+copy="${work}/provenance"
+mkdir -p "${copy}/scripts" "${copy}/schemas" "${copy}/tests/fixtures"
+cp "${here}/validate-ci-templates.py" "${copy}/scripts/"
+cp "${schemas}"/*.schema.json "${schemas}/VENDORED.json" "${copy}/schemas/"
+cp "${gf}" "${references}" "${copy}/tests/fixtures/"
+validator="${copy}/scripts/validate-ci-templates.py" run_case 0 engine \
+  "the complete schema and GF fixture record passes" -- vendored-schema-provenance
+for fixture in "${gf}" "${references}"; do
+  relative="tests/fixtures/${fixture##*/}"
+  jq --arg path "${relative}" '.files |= map(select(.vendored != $path))' \
+    "${schemas}/VENDORED.json" >"${copy}/schemas/VENDORED.json"
+  validator="${copy}/scripts/validate-ci-templates.py" run_case_saying 1 engine \
+    "::error file=${relative}::" "missing provenance for ${relative}" -- vendored-schema-provenance
+done
+
 # --- routing + validation, against the one engine --------------------------
 
 run_case 0 engine "v1 manifest routes to the v1 schema and validates" -- \
