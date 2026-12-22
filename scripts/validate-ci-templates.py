@@ -763,7 +763,7 @@ def check_cache_backed_optin_contract() -> int:
                     print(
                         f"{rel_action}: `{MANIFEST_VALIDATE_STEP}` passes {named[0]} to the "
                         "validator, resolving a specific manifest schema itself; the "
-                        "version -> schema mapping belongs in SCHEMA_BY_VERSION "
+                        "manifest schema routing belongs in the validator "
                         f"(scripts/{MANIFEST_VALIDATOR_BASENAME}) only",
                         file=sys.stderr,
                     )
@@ -776,7 +776,7 @@ def check_cache_backed_optin_contract() -> int:
         mapped = re.findall(r"^\s*(\d+):\s*\"([^\"]+\.schema\.json)\",", validator_text, re.M)
         if not mapped:
             print(
-                f"{validator_path.relative_to(ROOT)}: SCHEMA_BY_VERSION parsed as empty; the "
+                f"{validator_path.relative_to(ROOT)}: no schema mappings found. The "
                 "routing table is the whole gate and must not be silently unreadable",
                 file=sys.stderr,
             )
@@ -1294,7 +1294,7 @@ def check_rust_bazel_application_contract() -> int:
 
 
 def check_vendored_schema_provenance() -> int:
-    """Assert every vendored schema still matches its recorded digest.
+    """Assert every vendored schema and recorded fixture matches its digest.
 
     This gate is deliberately HERMETIC: it compares the vendored bytes to the
     digests recorded in VENDORED.json, and does NOT reach out to site.scaffold.
@@ -1317,9 +1317,8 @@ def check_vendored_schema_provenance() -> int:
     an entry could say `identical` next to an `upstream_sha256` of 64 zeros and
     pass silently. `state` is the field an operator reads to sequence the v1
     de-fork, so unasserted metadata there is a wrong answer waiting to be
-    trusted. The digest equality is free and offline; what stays advisory is
-    `source_revision` itself, which only a network call could verify and which
-    this check deliberately will not make.
+    trusted. The offline check requires a full source revision. It cannot
+    verify the contents at that upstream revision.
     """
 
     record_path = ROOT / "schemas" / "VENDORED.json"
@@ -1383,16 +1382,34 @@ def check_vendored_schema_provenance() -> int:
         failures += 1
 
     for entry in well_formed:
+        # A file can name a different source commit. Never combine a partial
+        # override with the earlier source repository or revision.
+        origin = entry if "source_repository" in entry or "source_revision" in entry else record
+        repository = origin.get("source_repository")
+        revision = origin.get("source_revision")
+        if (
+            not isinstance(repository, str)
+            or not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository)
+            or not isinstance(revision, str)
+            or not re.fullmatch(r"(?!0{40})[0-9a-f]{40}", revision)
+        ):
+            print(
+                f"::error file=schemas/VENDORED.json::{entry['vendored']} needs a source_repository "
+                "and a full source_revision together on the entry or at the top level.",
+                file=sys.stderr,
+            )
+            failures += 1
+            continue
         vendored = ROOT / entry["vendored"]
         if not vendored.is_file():
-            print(f"::error::vendored schema missing: {entry['vendored']}", file=sys.stderr)
+            print(f"::error::vendored file missing: {entry['vendored']}", file=sys.stderr)
             failures += 1
             continue
         actual = hashlib.sha256(vendored.read_bytes()).hexdigest()
         expected = entry["sha256"]
         if actual != expected:
             print(
-                f"::error file={entry['vendored']}::vendored schema does not match "
+                f"::error file={entry['vendored']}::vendored file does not match "
                 f"schemas/VENDORED.json (recorded {expected[:16]}, found {actual[:16]}). "
                 "Re-vendor from the recorded source revision instead of hand-editing "
                 "the copy, and update the digest in the same change.",
@@ -1455,11 +1472,14 @@ def check_vendored_schema_provenance() -> int:
             failures += 1
             continue
 
-        print(f"vendored ok: {entry['vendored']} ({state})")
+        print(
+            f"vendored ok: {entry['vendored']} ({state}) "
+            f"from {repository}@{revision}:{entry['source']}"
+        )
         if state in ("drifted", "unsourced"):
             print(
                 f"::notice file={entry['vendored']}::{state} against "
-                f"{record['source_repository']}: {entry.get('state_note', '')}"
+                f"{repository}: {entry.get('state_note', '')}"
             )
 
     if failures:
@@ -1467,10 +1487,8 @@ def check_vendored_schema_provenance() -> int:
     counts = Counter(entry["state"] for entry in well_formed)
     summary = ", ".join(f"{counts[state]} {state}" for state in sorted(counts))
     print(
-        f"all {len(well_formed)} schemas in schemas/ are recorded in "
-        f"schemas/VENDORED.json and match their digests ({summary}; source "
-        f"{record['source_repository']} @ {record['source_revision'][:12]}, "
-        "revision itself advisory -- this check never leaves the checkout)"
+        f"all {len(well_formed)} schemas and fixtures recorded in schemas/VENDORED.json "
+        f"match their digests ({summary}). Source revisions checked for format only."
     )
     return 0
 
