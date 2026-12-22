@@ -233,6 +233,11 @@ run_case_saying 0 engine "tinyland-repo-manifest.v2.schema.json" \
 # The two v2 contracts share a version. Neither can substitute for the other.
 run_case_saying 0 engine "${gf_schema}" "v2 execution selects the GF schema" -- \
   --schemas-dir "${schemas}" "${gf}"
+jq '.enrollment.organizationOverlayRole = "application-owner-overlay" |
+    .enrollment.organizationOverlayComposition = "co-located-application-overlay"' \
+  "${gf}" >"${work}/gf-co-located.json"
+run_case_saying 0 engine "${gf_schema}" "the application owner can also host the execution overlay" -- \
+  --schemas-dir "${schemas}" "${work}/gf-co-located.json"
 run_case 1 engine "the released v2 schema rejects GF execution" -- \
   "${schemas}/tinyland-repo-manifest.v2.schema.json" "${gf}"
 run_case 1 engine "the GF schema rejects substrate enrollment" -- \
